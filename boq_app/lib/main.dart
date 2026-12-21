@@ -4,7 +4,8 @@ import 'package:http/http.dart' as http;
 import 'flutter_tools.dart';
 import 'demo_questions.dart';
 
-const String serverUrl = 'http://127.0.0.1:8000';
+// CHANGED: the app now talks to the online server on Vercel
+const String serverUrl = 'https://boq-harness.vercel.app';
 
 void main() => runApp(const BoqApp());
 
