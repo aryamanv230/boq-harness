@@ -1,5 +1,7 @@
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from groq import RateLimitError
 from pydantic import BaseModel
 from harness import start_conversation, continue_conversation, add_flutter_results
 from boq_reader import read_boq, boq_file_query
@@ -12,6 +14,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(RateLimitError)
+def rate_limit_handler(request, error):
+    # Both AI models hit their free limit: send a clear message instead of a crash (500)
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "The free AI limit was reached. Please wait a few minutes and try again.",
+                 "groq_message": str(error)},
+    )
 
 
 class Question(BaseModel):

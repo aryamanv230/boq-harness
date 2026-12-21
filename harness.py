@@ -1,5 +1,6 @@
 import json
-from models import client
+from groq import RateLimitError
+from models import client, FAST_MODEL, SMART_MODEL
 from router import choose_model
 from tools import quantity_estimator, cost_calculator
 from boq_reader import boq_file_query
@@ -150,6 +151,16 @@ def run_python_tool(name, arguments_text, boq_items):
         return {"error": str(error)}
 
 
+def call_model(model, messages):
+    # Try the chosen model. If it hit its free daily limit, try the other model (each has its own limit).
+    try:
+        return client.chat.completions.create(model=model, messages=messages, tools=TOOLS), model
+    except RateLimitError:
+        other = SMART_MODEL if model == FAST_MODEL else FAST_MODEL
+        print(f"[Fallback] {model} hit its rate limit, switching to {other}")
+        return client.chat.completions.create(model=other, messages=messages, tools=TOOLS), other
+
+
 def start_conversation(question, boq_items=None):
     model, route = choose_model(question)
     print(f"[Router] {route} -> {model}")
@@ -163,7 +174,7 @@ def start_conversation(question, boq_items=None):
 def continue_conversation(model, route, messages, tools_used, boq_items=None):
     boq_items = boq_items or []
     for step in range(6):
-        response = client.chat.completions.create(model=model, messages=messages, tools=TOOLS)
+        response, model = call_model(model, messages)
         msg = response.choices[0].message
 
         # No tool requests -> final answer
