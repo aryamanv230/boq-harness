@@ -1,0 +1,5 @@
+.env
+/flutter
+__pycache__/
+*.pyc
+.vscode/
