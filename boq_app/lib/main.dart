@@ -1,11 +1,26 @@
 import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'flutter_tools.dart';
 import 'demo_questions.dart';
 
-// CHANGED: the app now talks to the online server on Vercel
 const String serverUrl = 'https://boq-harness.vercel.app';
+
+// Formats money the Indian way: 15049700 -> Rs 1,50,49,700
+String inr(num value) {
+  final digits = value.round().toString();
+  if (digits.length <= 3) return 'Rs $digits';
+  final last3 = digits.substring(digits.length - 3);
+  var rest = digits.substring(0, digits.length - 3);
+  final groups = <String>[];
+  while (rest.length > 2) {
+    groups.insert(0, rest.substring(rest.length - 2));
+    rest = rest.substring(0, rest.length - 2);
+  }
+  if (rest.isNotEmpty) groups.insert(0, rest);
+  return 'Rs ${groups.join(',')},$last3';
+}
 
 void main() => runApp(const BoqApp());
 
@@ -34,6 +49,10 @@ class _ChatScreenState extends State<ChatScreen> {
   final ScrollController _scroll = ScrollController();
   final List<String> _log = [];
   bool _busy = false;
+
+  // The uploaded BOQ file's rows (kept in the app, sent with each question)
+  List<dynamic> _boqItems = [];
+  String? _boqFileName;
 
   @override
   void dispose() {
@@ -65,11 +84,71 @@ class _ChatScreenState extends State<ChatScreen> {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
+  // "Upload BOQ" button: pick an Excel file, send it, show the results
+  Future<void> _uploadBoq() async {
+    if (_busy) return;
+
+    final PlatformFile? file = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: ['xlsx'],
+    );
+    if (file == null) return; // user cancelled
+
+    setState(() => _busy = true);
+    try {
+      final bytes = await file.readAsBytes();
+
+      final request = http.MultipartRequest('POST', Uri.parse('$serverUrl/upload-boq'));
+      request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: file.name));
+      final response = await http.Response.fromStream(await request.send());
+
+      if (response.statusCode != 200) {
+        throw Exception('Upload failed ${response.statusCode}: ${response.body}');
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      _boqItems = data['items'] as List<dynamic>;
+      _boqFileName = data['file_name'] as String;
+      final summary = data['summary'] as Map<String, dynamic>;
+      final check = data['check'] as Map<String, dynamic>;
+
+      _addLog('===== BOQ FILE UPLOADED: $_boqFileName =====');
+      _addLog('Items found: ${summary['total_items']} '
+          '(${summary['unit_rate_only_items']} are unit-rate-only "UR")');
+
+      final parts = summary['parts'] as Map<String, dynamic>;
+      parts.forEach((name, p) {
+        _addLog('$name -> ${p['items']} items | Supply ${inr(p['supply'])} '
+            '| Installation ${inr(p['installation'])}');
+      });
+
+      _addLog('SUPPLY TOTAL: ${inr(summary['supply_total'])}');
+      _addLog('INSTALLATION TOTAL: ${inr(summary['installation_total'])}');
+      _addLog('GRAND TOTAL: ${inr(summary['grand_total'])}');
+      _addLog('CHECK: ${check['items_checked']} items checked | '
+          '${check['amount_mismatches']} Qty x Rate mismatches | '
+          '${check['unit_warnings']} unit warnings');
+      for (final warning in check['unit_warning_list']) {
+        _addLog('  ! $warning');
+      }
+      _addLog('Now ask about this file, e.g. "What is the total cost of all 200 NB items?" '
+          'or "Which items are UR?"');
+      _addLog('──────────');
+    } catch (e) {
+      _addLog('ERROR: $e');
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
   // Runs ONE question through the whole harness. Returns the tools used.
   Future<List<String>> _runQuestion(String question) async {
     _addLog('YOU: $question');
 
-    var result = await _post('/ask', {'question': question});
+    var result = await _post('/ask', {
+      'question': question,
+      'boq_items': _boqItems,
+    });
     _addLog('ROUTER: ${result['route']} -> ${result['model']}');
 
     // The server paused: run the requested Flutter tools here, then continue
@@ -91,6 +170,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'messages': result['messages'],
         'tools_used': result['tools_used'],
         'results': outputs,
+        'boq_items': _boqItems,
       });
     }
 
@@ -162,6 +242,14 @@ class _ChatScreenState extends State<ChatScreen> {
       appBar: AppBar(
         title: const Text('BOQ Harness'),
         actions: [
+          TextButton.icon(
+            onPressed: _busy ? null : _uploadBoq,
+            icon: const Icon(Icons.upload_file),
+            label: Text(_boqItems.isEmpty
+                ? 'Upload BOQ'
+                : 'BOQ loaded (${_boqItems.length} items)'),
+          ),
+          const SizedBox(width: 8),
           TextButton.icon(
             onPressed: _busy ? null : _runDemo,
             icon: const Icon(Icons.play_arrow),
