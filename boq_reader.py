@@ -8,28 +8,25 @@ LENGTH_UNITS = ("m", "mtr", "mtrs", "rmt", "meter", "meters", "metre", "metres")
 
 
 def to_number(value):
-    # Excel cells can contain numbers, "-" or "UR". Only real numbers count.
     if isinstance(value, (int, float)):
         return float(value)
     return 0.0
 
 
 def read_boq(file_data):
-    # file_data can be a file path (for testing) or the uploaded file's bytes (from the app)
     if isinstance(file_data, bytes):
         file_data = io.BytesIO(file_data)
     sheet = openpyxl.load_workbook(file_data, data_only=True).active
 
     items = []
-    part = ""        # e.g. "Part - A: Fire Pump Room"
-    parent = ""      # the heading above size rows, e.g. "M.S. pipe Heavy Class C..."
+    part = ""
+    parent = ""
     started = False
 
     for row in sheet.iter_rows(max_col=9, values_only=True):
         row = list(row) + [None] * (9 - len(row))
         sno, desc, unit, qty, s_rate, i_rate, s_amt, i_amt, make = row[:9]
 
-        # Start reading after the header row ("S.No.", "Sr. No", ...)
         if str(sno).strip().lower().startswith(HEADER_WORDS):
             started = True
             continue
@@ -37,27 +34,18 @@ def read_boq(file_data):
             continue
 
         desc_text = str(desc).strip()
-
-        # Stop at the summary section at the bottom
         if desc_text.lower().startswith("summary"):
             break
-
-        # A new part, e.g. "Part - A"
         if isinstance(sno, str) and sno.strip().lower().startswith("part"):
             part = f"{sno.strip()}: {desc_text}"
             parent = ""
             continue
-
-        # Rows that only say "Size" or "Size:"
         if desc_text.rstrip(":").lower() == "size":
             continue
-
-        # A heading row (no unit) -> remember it as the parent of the size rows below
         if unit is None:
             parent = desc_text.split("\n")[0][:90]
             continue
 
-        # Sub-items have numbers like 5.01; main items have whole numbers like 5
         is_sub_item = isinstance(sno, float) and not sno.is_integer()
         if not is_sub_item:
             parent = ""
@@ -83,7 +71,6 @@ def read_boq(file_data):
 
 
 def short(item):
-    # A compact version of an item to send to the AI
     return {
         "sno": item["sno"],
         "part": item["part"].split(":")[0],
@@ -125,18 +112,25 @@ def boq_file_query(items, action, search=None):
         matches = []
         for i in items:
             text = (i["item"] + " " + i["part"]).lower()
-            compact = text.replace(" ", "")      # so "200NB" also matches "200 NB"
+            compact = text.replace(" ", "")
             if all(w in text or w in compact for w in words):
                 matches.append(i)
         return {"search": search,
                 "matches_found": len(matches),
                 "supply_total_of_matches": sum(i["supply_amount"] for i in matches),
                 "installation_total_of_matches": sum(i["install_amount"] for i in matches),
+                "combined_total_of_matches": sum(i["supply_amount"] + i["install_amount"] for i in matches),
                 "items": [short(i) for i in matches[:25]]}
 
     if action == "unit_rate_items":
         ur = [i for i in items if i["unit_rate_only"]]
-        return {"count": len(ur), "items": [short(i) for i in ur[:60]]}
+        count_by_part = {}
+        for i in ur:
+            name = i["part"] or "No part"
+            count_by_part[name] = count_by_part.get(name, 0) + 1
+        return {"total_count": len(ur),
+                "count_by_part": count_by_part,
+                "items": [short(i) for i in ur[:60]]}
 
     if action == "top_items":
         ranked = sorted(items, key=lambda i: i["supply_amount"] + i["install_amount"], reverse=True)

@@ -136,6 +136,7 @@ Work in metres, sqm and cum. If the user gives feet, sqft or cft, convert with u
 Whenever the user gives dimensions (length, width, height or thickness), use area_calculator to get the area or volume.
 cost_calculator already knows the material rates. Never ask the user for rates.
 If the user asks about their uploaded BOQ file (items, totals, supply, installation, pipes, valves, UR items, errors), use boq_file_query.
+Report counts and totals exactly as the tool returns them. Never count items or add numbers yourself.
 Give a short, clear final answer with the key numbers."""
 
 
